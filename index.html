@@ -1,0 +1,113 @@
+<!DOCTYPE html>
+<html>
+<head>
+    <title>ESP32 AI Robot Control</title>
+    <script src="https://cdn.jsdelivr.net/npm/@tensorflow/tfjs"></script>
+    <script src="https://cdn.jsdelivr.net/npm/@tensorflow-models/coco-ssd"></script>
+    <style>
+        body { font-family: 'Segoe UI', sans-serif; background: #1a1a2e; color: white; text-align: center; margin: 0; }
+        .container { display: flex; flex-direction: column; align-items: center; padding: 20px; }
+        #video-container { position: relative; width: 90%; max-width: 400px; border: 3px solid #0f3460; border-radius: 15px; overflow: hidden; }
+        canvas { position: absolute; top: 0; left: 0; }
+        .controls { display: grid; grid-template-columns: 1fr 1fr 1fr; gap: 10px; margin-top: 20px; }
+        button { padding: 15px; border-radius: 10px; border: none; background: #e94560; color: white; font-weight: bold; cursor: pointer; }
+        button:active { background: #0f3460; }
+        .speed-panel { margin-top: 20px; background: #16213e; padding: 15px; border-radius: 10px; width: 80%; }
+        input[type=range] { width: 100%; }
+    </style>
+</head>
+<body>
+
+<div class="container">
+    <h1>ESP32 AI COMMAND CENTER</h1>
+    
+    <div id="video-container">
+        <video id="webcam" autoplay muted width="400" height="300"></video>
+        <canvas id="canvas"></canvas>
+    </div>
+
+    <div class="controls">
+        <button onclick="send('S')">STOP</button>
+        <button onclick="send('F')">FORWARD</button>
+        <button onclick="connectBT()" style="background:#4ecca3">CONNECT BT</button>
+        
+        <button onclick="send('L')">LEFT</button>
+        <button onclick="send('B')">BACK</button>
+        <button onclick="send('R')">RIGHT</button>
+    </div>
+
+    <div class="speed-panel">
+        <label>Left Motor Speed (Only)</label>
+        <input type="range" min="0" max="255" onchange="send('V' + this.value)">
+        <hr>
+        <label>Motor A (Up/Down)</label>
+        <button onclick="send('U')">UP</button> <button onclick="send('D')">DOWN</button>
+    </div>
+</div>
+
+<script>
+    let bluetoothDevice;
+    let characteristic;
+
+    // --- AI OBJECT DETECTION ---
+    const video = document.getElementById('webcam');
+    const canvas = document.getElementById('canvas');
+    const ctx = canvas.getContext('2d');
+
+    async function setupAI() {
+        const model = await cocoSsd.load();
+        console.log("AI Model Loaded");
+        
+        navigator.mediaDevices.getUserMedia({ video: true }).then(stream => {
+            video.srcObject = stream;
+            video.addEventListener('loadeddata', () => {
+                canvas.width = video.videoWidth;
+                canvas.height = video.videoHeight;
+                detectFrame(model);
+            });
+        });
+    }
+
+    async function detectFrame(model) {
+        const predictions = await model.detect(video);
+        ctx.clearRect(0, 0, canvas.width, canvas.height);
+        
+        predictions.forEach(prediction => {
+            ctx.beginPath();
+            ctx.rect(...prediction.bbox);
+            ctx.lineWidth = 2;
+            ctx.strokeStyle = '#4ecca3';
+            ctx.fillStyle = '#4ecca3';
+            ctx.stroke();
+            ctx.fillText(`${prediction.class} (${Math.round(prediction.score * 100)}%)`, prediction.bbox[0], prediction.bbox[1] > 10 ? prediction.bbox[1] - 5 : 10);
+            
+            // Example AI logic: Stop if a "person" is detected
+            if(prediction.class === 'person') { send('S'); }
+        });
+        requestAnimationFrame(() => detectFrame(model));
+    }
+
+    // --- BLUETOOTH CONTROL ---
+    async function connectBT() {
+        bluetoothDevice = await navigator.bluetooth.requestDevice({
+            filters: [{ namePrefix: 'ESP32' }],
+            optionalServices: ['0000ffe0-0000-1000-8000-00805f9b34fb']
+        });
+        const server = await bluetoothDevice.gatt.connect();
+        const service = await server.getPrimaryService('0000ffe0-0000-1000-8000-00805f9b34fb');
+        characteristic = await service.getCharacteristic('0000ffe1-0000-1000-8000-00805f9b34fb');
+        alert("Connected to Robot!");
+    }
+
+    function send(data) {
+        if (characteristic) {
+            const encoder = new TextEncoder();
+            characteristic.writeValue(encoder.encode(data));
+        }
+        console.log("Sent: " + data);
+    }
+
+    setupAI();
+</script>
+</body>
+</html>
